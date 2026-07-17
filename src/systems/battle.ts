@@ -15,7 +15,7 @@ export interface UnitSnap {
 }
 
 export interface BattleEvent {
-  type: 'info' | 'attack' | 'skill' | 'heal' | 'dead' | 'result';
+  type: 'info' | 'attack' | 'skill' | 'heal' | 'buff' | 'dead' | 'result';
   text: string;
   actorUid?: string;
   actorSide?: 'player' | 'enemy';
@@ -58,6 +58,7 @@ export function buildPlayerUnit(card: OwnedCard): BattleUnit {
     spd: s.spd,
     skillPower: s.skillPower,
     skillName: tpl.skill.name,
+    skillType: tpl.skill.type,
     energy: 0,
     alive: true,
   };
@@ -80,8 +81,10 @@ export function buildEnemyUnit(e: EnemyUnit, idx: number): BattleUnit {
     spd: e.spd,
     skillPower: 150,
     skillName: '狂暴一击',
+    skillType: 'single',
     energy: 0,
     alive: true,
+    isBoss: e.isBoss,
   };
 }
 
@@ -135,7 +138,7 @@ export function runBattle(playerUnits: BattleUnit[], enemyUnits: BattleUnit[]): 
 
       const target = [...enemies].sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
 
-      if (useSkill) castSkill(actor, target, allies, push);
+      if (useSkill) castSkill(actor, target, allies, enemies, push);
       else basicAttack(actor, target, push);
 
       if (actor.defBuffTurns > 0 && --actor.defBuffTurns === 0) actor.defBuffMult = 1;
@@ -161,55 +164,104 @@ export function runBattle(playerUnits: BattleUnit[], enemyUnits: BattleUnit[]): 
 }
 
 function basicAttack(actor: RuntimeUnit, target: RuntimeUnit, push: (e: Omit<BattleEvent, 'snapshot'>) => void) {
-  const { mul, counter, countered } = elementMul(actor.element, target.element);
-  const base = effAtk(actor) * mul;
-  const mitigation = effDef(target) * 0.5;
-  const crit = Math.random() < 0.15;
-  const dmg = Math.max(1, Math.round((base - mitigation) * (crit ? 1.6 : 1)));
-  target.hp -= dmg;
-  push({
-    type: 'attack',
-    text: `${actor.emoji} ${actor.name} 攻击 ${target.name}${counter ? '(克制!)' : countered ? '(被克)' : ''} 造成 ${dmg} 伤害${crit ? ' 💥暴击' : ''}`,
-    actorUid: actor.uid, actorSide: actor.side, targetUid: target.uid, dmg, crit,
-  });
+  dealDamage(actor, target, 1, false, push, { kind: 'attack' });
 }
 
-function castSkill(actor: RuntimeUnit, target: RuntimeUnit, allies: RuntimeUnit[], push: (e: Omit<BattleEvent, 'snapshot'>) => void) {
-  const tpl = getCard(actor.templateId);
-  const role = tpl ? tpl.role : 'attacker';
-  const powerMul = actor.skillPower / 100;
+interface DmgOpts { kind: 'attack' | 'skill'; pierce?: boolean; execute?: boolean; lifesteal?: boolean; }
 
-  if (role === 'support') {
-    const heal = Math.round(effAtk(actor) * powerMul);
-    const heals: { uid: string; amount: number }[] = [];
-    for (const a of allies) {
-      const before = a.hp;
-      a.hp = Math.min(a.maxHp, a.hp + heal);
-      const got = Math.round(a.hp - before);
-      if (got > 0) heals.push({ uid: a.uid, amount: got });
-    }
-    const total = heals.reduce((s, h) => s + h.amount, 0);
-    push({ type: 'heal', text: `${actor.emoji} ${actor.name} 释放【${actor.skillName}】,治疗全队 ${total} 生命!`, actorUid: actor.uid, actorSide: actor.side, heals, dmg: total });
-    return;
-  }
-
-  const { mul, counter } = elementMul(actor.element, target.element);
-  const base = effAtk(actor) * powerMul * mul;
-  let mitigation = effDef(target) * 0.5;
-  if (role === 'attacker') mitigation *= 0.8;
-  const crit = Math.random() < 0.2;
-  const dmg = Math.max(1, Math.round((base - mitigation) * (crit ? 1.6 : 1)));
+/** 统一伤害结算(处理元素克制/暴击/无视防御/斩杀/吸血) */
+function dealDamage(actor: RuntimeUnit, target: RuntimeUnit, mul: number, forceCrit: boolean, push: (e: Omit<BattleEvent, 'snapshot'>) => void, opts: DmgOpts) {
+  const { mul: eMul, counter, countered } = elementMul(actor.element, target.element);
+  const base = effAtk(actor) * mul * eMul;
+  let mitigation = opts.pierce ? 0 : effDef(target) * 0.5;
+  const crit = forceCrit || Math.random() < (opts.kind === 'skill' ? 0.2 : 0.15);
+  let dmg = Math.max(1, Math.round((base - mitigation) * (crit ? 1.6 : 1)));
+  const lowHp = target.hp / target.maxHp < 0.3;
+  if (opts.execute && lowHp) dmg *= 2;
   target.hp -= dmg;
 
-  if (role === 'mage') { target.atkDebuffMult = 0.85; target.atkDebuffTurns = 2; }
-  if (role === 'defender') { actor.defBuffMult = 1.3; actor.defBuffTurns = 2; }
+  const tags: string[] = [];
+  if (counter) tags.push('克制!');
+  else if (countered) tags.push('被克');
+  if (opts.pierce) tags.push('破甲');
+  if (opts.execute && lowHp) tags.push('斩杀!');
+  if (opts.lifesteal) tags.push('吸血');
 
-  const tag = role === 'mage' ? '(削弱)' : role === 'defender' ? '(蓄势)' : '';
   push({
-    type: 'skill',
-    text: `${actor.emoji} ${actor.name} 施放【${actor.skillName}】→ ${target.name}${counter ? '(克制!)' : ''} 造成 ${dmg} 伤害${crit ? ' 💥暴击' : ''}${tag}`,
+    type: opts.kind,
+    text: `${actor.emoji} ${actor.name} ${opts.kind === 'skill' ? '施放【' + actor.skillName + '】→' : '攻击'} ${target.name} 造成 ${dmg} 伤害${crit ? ' 💥暴击' : ''}${tags.length ? ' (' + tags.join(' ') + ')' : ''}`,
     actorUid: actor.uid, actorSide: actor.side, targetUid: target.uid, dmg, crit,
   });
+
+  if (opts.lifesteal) {
+    const heal = Math.round(dmg * 0.5);
+    const before = actor.hp;
+    actor.hp = Math.min(actor.maxHp, actor.hp + heal);
+    const got = Math.round(actor.hp - before);
+    if (got > 0) {
+      push({ type: 'heal', text: `${actor.emoji} ${actor.name} 吸血回复 ${got}`, actorUid: actor.uid, actorSide: actor.side, heals: [{ uid: actor.uid, amount: got }], dmg: got });
+    }
+  }
+}
+
+function castSkill(actor: RuntimeUnit, target: RuntimeUnit, allies: RuntimeUnit[], enemies: RuntimeUnit[], push: (e: Omit<BattleEvent, 'snapshot'>) => void) {
+  const type = actor.skillType;
+  const powerMul = actor.skillPower / 100;
+  const lead = (extra: string) => `${actor.emoji} ${actor.name} 施放【${actor.skillName}】${extra}`;
+
+  switch (type) {
+    case 'heal_team': {
+      const heal = Math.round(effAtk(actor) * powerMul);
+      const heals: { uid: string; amount: number }[] = [];
+      for (const a of allies) {
+        const before = a.hp;
+        a.hp = Math.min(a.maxHp, a.hp + heal);
+        const got = Math.round(a.hp - before);
+        if (got > 0) heals.push({ uid: a.uid, amount: got });
+      }
+      const total = heals.reduce((s, h) => s + h.amount, 0);
+      // 清除全队减益
+      for (const a of allies) { a.atkDebuffMult = 1; a.atkDebuffTurns = 0; }
+      push({ type: 'heal', text: `${lead('')},治疗全队 ${total} 生命并清除减益!`, actorUid: actor.uid, actorSide: actor.side, heals, dmg: total });
+      return;
+    }
+    case 'aoe': {
+      push({ type: 'info', text: `${lead(' — 全体攻击!')}` });
+      for (const e of enemies) dealDamage(actor, e, powerMul * 0.7, false, push, { kind: 'skill' });
+      return;
+    }
+    case 'multi': {
+      push({ type: 'info', text: `${lead(' — 连续攻击!')}` });
+      dealDamage(actor, target, powerMul * 0.62, false, push, { kind: 'skill' });
+      if (target.alive) dealDamage(actor, target, powerMul * 0.62, false, push, { kind: 'skill' });
+      return;
+    }
+    case 'execute':
+      dealDamage(actor, target, powerMul, false, push, { kind: 'skill', execute: true });
+      return;
+    case 'lifesteal':
+      dealDamage(actor, target, powerMul, false, push, { kind: 'skill', lifesteal: true });
+      return;
+    case 'shield': {
+      dealDamage(actor, target, powerMul * 0.85, false, push, { kind: 'skill' });
+      actor.defBuffMult = 1.5; actor.defBuffTurns = 2;
+      push({ type: 'buff', text: `${actor.emoji} ${actor.name} 进入防御姿态,防御提升!`, actorUid: actor.uid, actorSide: actor.side });
+      return;
+    }
+    case 'debuff': {
+      dealDamage(actor, target, powerMul, false, push, { kind: 'skill' });
+      target.atkDebuffMult = 0.75; target.atkDebuffTurns = 2;
+      push({ type: 'buff', text: `${target.emoji} ${target.name} 攻击被削弱!`, actorUid: target.uid, actorSide: target.side });
+      return;
+    }
+    case 'pierce':
+      dealDamage(actor, target, powerMul, false, push, { kind: 'skill', pierce: true });
+      return;
+    case 'single':
+    default:
+      dealDamage(actor, target, powerMul, false, push, { kind: 'skill' });
+      return;
+  }
 }
 
 export { ELEMENT_META };

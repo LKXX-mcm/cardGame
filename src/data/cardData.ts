@@ -1,7 +1,10 @@
 // ============================================================
-// 角色卡数据: 7 阶级 × 10 张 = 70 张角色卡
+// 角色卡数据: 7 阶级, 数量依次递减(N=100…GR=20)
+//   - 前 10 张/阶为手工卡(CURATED)
+//   - 其余程序化生成(确定性, 与生图脚本保持一致)
+//   - UR/LR/GR(阶≥5)每张拥有独立技能(名字 + 效果不共用)
 // ============================================================
-import { CardTemplate, Tier, Element, Role } from '../types';
+import { CardTemplate, Tier, Element, Role, SkillType } from '../types';
 
 // 阶级元信息(名称 / 主色 / 描边 / 光晕)
 export const TIER_META: Record<
@@ -34,18 +37,18 @@ export const ROLE_META: Record<Role, { name: string; emoji: string }> = {
   mage: { name: '法术', emoji: '🔮' },
 };
 
-// 元素克制关系(攻击被克制方造成 1.5 倍,被克制方攻击则 0.75 倍)
+// 元素克制关系
 export const ELEMENT_COUNTERS: Record<Element, Element> = {
-  fire: 'wind', // 火克风
-  wind: 'earth', // 风克地
-  earth: 'water', // 地克水
-  water: 'fire', // 水克火
-  thunder: 'water', // 雷克水
-  light: 'dark', // 光克暗
-  dark: 'light', // 暗克光
+  fire: 'wind', wind: 'earth', earth: 'water', water: 'fire',
+  thunder: 'water', light: 'dark', dark: 'light',
 };
 
-// 阶级基础属性(角色定位会在此基础上微调)
+// ===== 各阶级卡片数量(依次递减) =====
+export const TIER_COUNTS: Record<Tier, number> = {
+  1: 100, 2: 80, 3: 64, 4: 48, 5: 36, 6: 28, 7: 20,
+};
+
+// 阶级基础属性
 const TIER_BASE: Record<Tier, { hp: number; atk: number; def: number; spd: number; power: number }> = {
   1: { hp: 620, atk: 85, def: 42, spd: 60, power: 120 },
   2: { hp: 940, atk: 125, def: 62, spd: 66, power: 150 },
@@ -56,7 +59,6 @@ const TIER_BASE: Record<Tier, { hp: number; atk: number; def: number; spd: numbe
   7: { hp: 7300, atk: 810, def: 425, spd: 116, power: 360 },
 };
 
-// 角色定位修正
 const ROLE_MOD: Record<Role, (b: { hp: number; atk: number; def: number; spd: number }) => void> = {
   attacker: (b) => { b.atk = Math.round(b.atk * 1.3); b.def = Math.round(b.def * 0.9); b.hp = Math.round(b.hp * 0.95); },
   defender: (b) => { b.def = Math.round(b.def * 1.5); b.hp = Math.round(b.hp * 1.4); b.atk = Math.round(b.atk * 0.82); },
@@ -64,16 +66,79 @@ const ROLE_MOD: Record<Role, (b: { hp: number; atk: number; def: number; spd: nu
   support: (b) => { b.hp = Math.round(b.hp * 1.1); b.spd = Math.round(b.spd * 1.15); b.atk = Math.round(b.atk * 0.9); },
 };
 
-// 技能名称池(按定位)
-const SKILL_NAMES: Record<Role, string[]> = {
+// ===== 技能系统 =====
+// 低阶(阶<5)按定位分配类型;高阶(UR/LR/GR)独立技能,类型循环覆盖全部 8 种。
+const ROLE_SKILL_TYPE: Record<Role, SkillType> = {
+  attacker: 'pierce', mage: 'debuff', defender: 'shield', support: 'heal_team',
+};
+
+// 低阶技能名字池(按定位)
+const SKILL_NAMES_BY_ROLE: Record<Role, string[]> = {
   attacker: ['破甲一击', '裂空斩', '狂怒连打', '致命突刺', '横扫千军', '饮血狂袭'],
   defender: ['不动如山', '铜墙铁壁', '反震怒吼', '磐石冲撞', '不动金身'],
   support: ['回春术', '庇护之光', '振奋战歌', '净化祈愿', '神恩赐福'],
   mage: ['天火陨落', '寒冰禁锢', '雷霆审判', '幽冥蚀骨', '星陨术'],
 };
 
-// 原始卡牌数据 [名字, 称号, emoji, 元素, 定位, 背景]
-// prettier-ignore
+// 技能原型: type + 命名用字 + 效果描述(高阶独立技能从中取类型)
+const SKILL_ARCHETYPES: { type: SkillType; noun: string; desc: string }[] = [
+  { type: 'pierce', noun: '破', desc: '对单体造成 {p}% 伤害,无视目标全部防御。' },
+  { type: 'aoe', noun: '裂', desc: '对全体敌人造成 {p}% 伤害。' },
+  { type: 'lifesteal', noun: '噬', desc: '对单体造成 {p}% 伤害,并回复造成伤害 50% 的生命。' },
+  { type: 'execute', noun: '灭', desc: '对单体造成 {p}% 伤害;目标生命低于 30% 时伤害翻倍。' },
+  { type: 'multi', noun: '舞', desc: '对单体连续攻击 2 次,每次 {p}% 伤害。' },
+  { type: 'shield', noun: '罡', desc: '造成 {p}% 伤害,并使自身防御提升 50% 持续 2 回合。' },
+  { type: 'debuff', noun: '咒', desc: '造成 {p}% 伤害,并使目标攻击降低 25% 持续 2 回合。' },
+  { type: 'heal_team', noun: '歌', desc: '治疗全队 {p}% 攻击力的生命,并清除减益。' },
+];
+
+// 独立技能名字前缀池(与上面的 noun 组合,保证全局唯一)
+const SKILL_PREFIX = [
+  '天罡', '九霄', '混元', '太虚', '无极', '乾坤', '鸿蒙', '混沌', '造化', '九幽',
+  '十方', '万象', '森罗', '涅槃', '轮回', '诛仙', '戮神', '断罪', '裁决', '神威',
+  '天罚', '圣裁', '魔渊', '妖皇', '仙踪', '玄天', '紫微', '北辰', '荧惑', '太一',
+  '苍穹', '幽冥', '赤霄', '玄黄', '洪荒', '上清', '玉清',
+];
+
+function skillDesc(type: SkillType, power: number): string {
+  const a = SKILL_ARCHETYPES.find((x) => x.type === type)!;
+  return a.desc.replace('{p}', String(power));
+}
+
+// ===== 程序化生成用 名字/称号/背景 池 =====
+const SURNAMES = '赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦'.split('');
+const ELEMENTS_LIST: Element[] = ['fire', 'water', 'wind', 'thunder', 'earth', 'light', 'dark'];
+const ROLES_LIST: Role[] = ['attacker', 'defender', 'mage', 'support'];
+
+const GIVEN: Record<Element, string[]> = {
+  fire: '炎焱炽焰烈煌煊煜炜烽烁焕燃烬熔熙'.split(''),
+  water: '泠渊涵沧澜澈漪汐淼淳潋淇涟湛泓沛'.split(''),
+  wind: '飒翔逸飘翎悠翩飙翊萧岚枫荻芦葳蕤'.split(''),
+  thunder: '霆震雳霁霓霂霖霈雷电闪烁霹炫曜煌'.split(''),
+  earth: '岩磊坤垚垣垒墉峥嵘峻崇嵩岱嶂崖岳'.split(''),
+  light: '熙曜晖晟皓煦晗晔昀昭灿焕煜昕辉光'.split(''),
+  dark: '冥幽渊魅魇煞寂暝黯魑魍魉玄夜晦魄'.split(''),
+};
+const ELEMENT_ADJ: Record<Element, string> = {
+  fire: '烈焰', water: '寒霜', wind: '疾风', thunder: '惊雷', earth: '厚土', light: '圣光', dark: '幽冥',
+};
+const ROLE_TITLE: Record<Role, string[]> = {
+  attacker: ['剑客', '刀客', '枪客', '武者', '游侠', '斗士', '战狂', '拳师'],
+  defender: ['护卫', '甲士', '盾卫', '守备', '铁卫', '重装', '武僧', '守将'],
+  mage: ['术士', '方士', '咒师', '法师', '道人', '巫觋', '星术师', '幻术师'],
+  support: ['医者', '药师', '乐师', '舞者', '祭司', '祝由', '医仙', '歌者'],
+};
+const LORE_TPL: Record<Element, string[]> = {
+  fire: ['性如烈火,出手便带灼人之势。', '传闻其修炼火行秘法,所过之处焦土。'],
+  water: ['行事如水,柔中带刚,深不可测。', '得水行真传,操纵寒流如臂使指。'],
+  wind: ['身法如风,来去无踪,行侠仗义。', '御风而行,传闻能听风辨器。'],
+  thunder: ['性情刚烈,招式迅猛如雷霆乍惊。', '修炼雷法,一声怒喝可引天雷。'],
+  earth: ['为人厚重沉稳,任尔东西我自岿然。', '得厚土之力,身躯坚若磐石。'],
+  light: ['心怀正道,行止间光明磊落。', '修习圣光之法,邪魔退避。'],
+  dark: ['行踪诡秘,喜居幽暗,行事莫测。', '修幽冥之术,与暗影为伍。'],
+};
+
+// ===== 手工卡(前 10 张/阶)[名字, 称号, emoji, 元素, 定位, 背景] =====
 const RAW: [string, string, string, Element, Role, string][][] = [
   // ===== Tier 1 凡品 =====
   [
@@ -170,67 +235,92 @@ const RAW: [string, string, string, Element, Role, string][][] = [
 
 let _cards: CardTemplate[] | null = null;
 
-/** 生成全部角色卡模板(惰性、确定性) */
+function makeBase(tier: Tier, idx: number, name: string, title: string, emoji: string, element: Element, role: Role, lore: string): CardTemplate {
+  const base = { ...TIER_BASE[tier] };
+  const power = base.power;
+  ROLE_MOD[role](base);
+  const type: SkillType = ROLE_SKILL_TYPE[role];
+  const pool = SKILL_NAMES_BY_ROLE[role];
+  const skillName = pool[idx % pool.length];
+  return {
+    id: `c${tier}_${String(idx + 1).padStart(2, '0')}`,
+    name, title, tier, element, role, emoji,
+    color: ELEMENT_META[element].color,
+    base: { hp: base.hp, atk: base.atk, def: base.def, spd: base.spd },
+    skill: { name: skillName, desc: skillDesc(type, power), power, cost: 60, type },
+    lore,
+  };
+}
+
+/** 生成全部角色卡模板(确定性) */
 export function getAllCards(): CardTemplate[] {
   if (_cards) return _cards;
   const result: CardTemplate[] = [];
-  let skillCounter = 0;
-  (Object.keys(RAW) as unknown as number[]).forEach((tierIdxStr, i) => {
-    const tier = (i + 1) as Tier;
-    const list = RAW[i];
-    list.forEach((row, idx) => {
+  const usedNames = new Set<string>();
+
+  for (let t = 1; t <= 7; t++) {
+    const tier = t as Tier;
+    const count = TIER_COUNTS[tier];
+    const curated = RAW[t - 1];
+
+    // 1) 前 10 张: 手工卡
+    curated.forEach((row, i) => {
       const [name, title, emoji, element, role, lore] = row;
-      const base = { ...TIER_BASE[tier] };
-      const power = base.power;
-      ROLE_MOD[role](base);
-      const pool = SKILL_NAMES[role];
-      const skillName = pool[(idx + skillCounter) % pool.length];
-      skillCounter++;
-      result.push({
-        id: `c${tier}_${String(idx + 1).padStart(2, '0')}`,
-        name,
-        title,
-        tier,
-        element,
-        role,
-        emoji,
-        color: ELEMENT_META[element].color,
-        base: { hp: base.hp, atk: base.atk, def: base.def, spd: base.spd },
-        skill: {
-          name: skillName,
-          desc: roleSkillDesc(role, skillName, power),
-          power,
-          cost: 60,
-        },
-        lore,
-      });
+      result.push(makeBase(tier, i, name, title, emoji, element, role, lore));
+      usedNames.add(name);
     });
-  });
+
+    // 2) 其余: 程序化生成(确定性, 与 scripts/card-prompts.mjs 保持一致)
+    for (let i = 10; i < count; i++) {
+      const element = ELEMENTS_LIST[i % 7];
+      const role = ROLES_LIST[i % 4];
+      // 名字: 姓氏 + 双字(元素风格)
+      const surname = SURNAMES[i % SURNAMES.length];
+      const gA = GIVEN[element][i % GIVEN[element].length];
+      const gB = GIVEN[element][Math.floor(i / 7) % GIVEN[element].length];
+      let name = `${surname}${gA}${gB}`;
+      // 去重
+      let guard = 0;
+      while (usedNames.has(name) && guard < GIVEN[element].length) {
+        const alt = GIVEN[element][(Math.floor(i / 7) + guard + 1) % GIVEN[element].length];
+        name = `${surname}${gA}${alt}`;
+        guard++;
+      }
+      usedNames.add(name);
+      const title = `${ELEMENT_ADJ[element]}${ROLE_TITLE[role][i % ROLE_TITLE[role].length]}`;
+      const emojiFallback = ELEMENT_META[element].emoji;
+      const lore = LORE_TPL[element][i % LORE_TPL[element].length];
+      result.push(makeBase(tier, i, name, title, emojiFallback, element, role, lore));
+    }
+  }
+
+  // 3) UR/LR/GR(阶≥5)分配独立技能: 名字全局唯一, 类型循环覆盖 8 种
+  let hi = 0;
+  const highTiers = result.filter((c) => c.tier >= 5);
+  for (const c of highTiers) {
+    const arch = SKILL_ARCHETYPES[hi % SKILL_ARCHETYPES.length];
+    const prefix = SKILL_PREFIX[Math.floor(hi / SKILL_ARCHETYPES.length) % SKILL_PREFIX.length];
+    const uname = `${prefix}${arch.noun}`;
+    c.skill = {
+      name: uname,
+      desc: arch.desc.replace('{p}', String(c.skill.power)),
+      power: c.skill.power,
+      cost: 60,
+      type: arch.type,
+      unique: true,
+    };
+    hi++;
+  }
+
   _cards = result;
   return result;
-}
-
-function roleSkillDesc(role: Role, name: string, power: number): string {
-  const pct = Math.round(power);
-  switch (role) {
-    case 'attacker': return `${name}:对单体造成 ${pct}% 攻击力的伤害,无视目标 20% 防御。`;
-    case 'mage': return `${name}:对单体造成 ${pct}% 攻击力的法术伤害,并降低其 15% 攻击。`;
-    case 'defender': return `${name}:对单体造成 ${pct}% 伤害,并提升自身 30% 防御 2 回合。`;
-    case 'support': return `${name}:治疗全队 ${pct}% 攻击力的生命,并清除减益。`;
-  }
 }
 
 export function getCard(id: string): CardTemplate {
   return getAllCards().find((c) => c.id === id)!;
 }
 
-/** 抽卡概率表(按阶级),索引 1..7 */
+/** 抽卡概率表(按阶级) */
 export const GACHA_RATES: Record<Tier, number> = {
-  1: 40,
-  2: 30,
-  3: 16,
-  4: 9,
-  5: 3.5,
-  6: 1.2,
-  7: 0.3,
+  1: 40, 2: 30, 3: 16, 4: 9, 5: 3.5, 6: 1.2, 7: 0.3,
 };

@@ -22,6 +22,18 @@ export type EquipSlot = 'weapon' | 'helmet' | 'armor' | 'boots' | 'accessory';
 /** 角色定位 */
 export type Role = 'attacker' | 'defender' | 'support' | 'mage';
 
+/** 技能效果类型(决定战斗中的实际行为) */
+export type SkillType =
+  | 'single' // 普通单体
+  | 'pierce' // 无视防御
+  | 'aoe' // 全体
+  | 'lifesteal' // 吸血
+  | 'execute' // 斩杀(低血量翻倍)
+  | 'multi' // 多段
+  | 'shield' // 加防护盾
+  | 'debuff' // 削弱攻击
+  | 'heal_team'; // 群体治疗
+
 /** 角色静态定义(卡牌模板) */
 export interface CardTemplate {
   id: string;
@@ -38,6 +50,8 @@ export interface CardTemplate {
     desc: string;
     power: number; // 倍率 百分比
     cost: number;
+    type: SkillType; // 战斗效果类型
+    unique?: boolean; // UR/LR/GR 独有技能
   };
   lore: string;
 }
@@ -150,6 +164,8 @@ export interface BattleUnit {
   spd: number;
   skillPower: number;
   skillName: string;
+  skillType: SkillType;
   energy: number; // 0-100 技能能量
   alive: boolean;
+  isBoss?: boolean;
 }

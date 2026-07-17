@@ -102,5 +102,16 @@ export function getStage(id: string): Stage | undefined {
   return getAllStages().find((s) => s.id === id);
 }
 
+/** 获取下一关:同章下一关;若是 Boss 关(最后一关)则进入下一章第 1 关;无则 null */
+export function getNextStage(stage: Stage): Stage | null {
+  if (stage.index < STAGES_PER_CHAPTER) {
+    return getStage(`stage_${stage.chapter}_${stage.index + 1}`) ?? null;
+  }
+  if (stage.chapter < TOTAL_CHAPTERS_COUNT) {
+    return getStage(`stage_${stage.chapter + 1}_1`) ?? null;
+  }
+  return null;
+}
+
 export const TOTAL_CHAPTERS_COUNT = CHAPTER_NAMES.length;
 export const STAGES_PER_CHAPTER = 6;

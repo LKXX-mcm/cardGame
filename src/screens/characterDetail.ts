@@ -124,7 +124,11 @@ function render() {
   // ---- 技能 ----
   bodyEl.appendChild(sectionTitle('🔮 技能', `Lv.${card.skillLevel}/${MAX_SKILL_LEVEL}`));
   const skillInfo = el('div', { class: 'skill-info' });
-  skillInfo.appendChild(el('div', { class: 'skill-name', text: `【${tpl.skill.name}】 倍率 ${stats.skillPower}%` }));
+  const skillName = el('div', { class: 'skill-name', text: `【${tpl.skill.name}】 倍率 ${stats.skillPower}%` });
+  if (tpl.skill.unique) {
+    skillName.appendChild(el('span', { class: 'unique-tag', text: '独立技能' }));
+  }
+  skillInfo.appendChild(skillName);
   skillInfo.appendChild(el('div', { class: 'skill-desc', text: tpl.skill.desc }));
   bodyEl.appendChild(skillInfo);
   if (card.skillLevel < MAX_SKILL_LEVEL) {

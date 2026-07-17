@@ -3,6 +3,7 @@
 // ============================================================
 import { store } from '../state/store';
 import { Stage } from '../types';
+import { getNextStage } from '../data/stageData';
 import { getCard, TIER_META, ELEMENT_META } from '../data/cardData';
 import { buildBattleContext, settleBattle, BattleReward } from '../systems/stage';
 import { runBattle, BattleEvent, UnitSnap } from '../systems/battle';
@@ -113,6 +114,11 @@ function unitNode(u: BattleUnit): HTMLElement {
   const avatarWrap = el('div', { class: 'bt-avatar-wrap' });
   if (u.side === 'player' && u.templateId !== 'enemy') {
     const art = createArt(u.templateId, u.emoji, emeta.color);
+    art.classList.add('bt-avatar-art');
+    avatarWrap.appendChild(art);
+  } else if (u.side === 'enemy') {
+    // 怪物立绘: enemies/{element}[_boss].png,失败回退 emoji
+    const art = createArt(`${u.element}${u.isBoss ? '_boss' : ''}`, u.emoji, emeta.color, 'enemies');
     art.classList.add('bt-avatar-art');
     avatarWrap.appendChild(art);
   } else {
@@ -239,10 +245,10 @@ function onBattleEnd() {
   if (ps.timer) clearTimeout(ps.timer);
   // 结算奖励(用记录的 stage / 队伍)
   const reward = settleBattle(ps.stage, { events: [], result: ps.win ? 'win' : 'lose', rounds: 0 }, ps.teamUids);
-  showResult(ps.win, reward as BattleReward & { win: boolean });
+  showResult(ps.win, reward as BattleReward & { win: boolean }, ps.stage, ps.teamUids);
 }
 
-function showResult(win: boolean, reward: BattleReward & { win: boolean }) {
+function showResult(win: boolean, reward: BattleReward & { win: boolean }, stage: Stage, teamUids: string[]) {
   const wrap = div('result-modal');
   wrap.appendChild(el('div', { class: `result-banner ${win ? 'win' : 'lose'}`, text: win ? '🏆 胜利!' : '💀 失败...' }));
 
@@ -280,9 +286,27 @@ function showResult(win: boolean, reward: BattleReward & { win: boolean }) {
   }
 
   const resultModal = showModal(wrap, { closable: false });
-  wrap.appendChild(el('div', { class: 'result-actions' },
-    el('button', { class: 'btn btn-primary', text: '返回副本', onclick: () => { resultModal.close(); closeBattle(); navigate('stage'); } }),
-  ));
+  const actions = el('div', { class: 'result-actions' });
+
+  // 胜利且存在下一关时,提供「前往下一关」
+  if (win) {
+    const next = getNextStage(stage);
+    if (next) {
+      const canNext = store.state.stamina >= next.cost && teamUids.some((u) => store.getCard(u));
+      const nextBtn = el('button', {
+        class: 'btn btn-primary',
+        text: canNext ? `前往下一关 ▶` : `下一关(体力不足)`,
+        onclick: canNext
+          ? () => { resultModal.close(); closeBattle(); launchBattle(next.id, teamUids); }
+          : undefined,
+      }) as HTMLButtonElement;
+      if (!canNext) nextBtn.disabled = true;
+      nextBtn.title = next.name;
+      actions.appendChild(nextBtn);
+    }
+  }
+  actions.appendChild(el('button', { class: 'btn btn-secondary', text: '返回副本', onclick: () => { resultModal.close(); closeBattle(); navigate('stage'); } }));
+  wrap.appendChild(actions);
 }
 
 function rewardLine(icon: string, name: string, val: number): HTMLElement {

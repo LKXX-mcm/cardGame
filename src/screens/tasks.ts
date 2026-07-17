@@ -19,7 +19,13 @@ export function renderTasks(): HTMLElement {
   root.appendChild(tabs);
 
   const list = el('div', { class: 'task-list' });
-  const tasks = tab === 'daily' ? getDailyTasks() : getAchievements();
+  // 可领取(完成且未领)的任务置顶;领取后自动落回原位(稳定排序保留原顺序)
+  const tasks = (tab === 'daily' ? getDailyTasks() : getAchievements()).slice();
+  tasks.sort((a, b) => {
+    const ca = isTaskComplete(a) && !isTaskClaimed(a) ? 0 : 1;
+    const cb = isTaskComplete(b) && !isTaskClaimed(b) ? 0 : 1;
+    return ca - cb;
+  });
   for (const t of tasks) {
     list.appendChild(renderTaskItem(t));
   }

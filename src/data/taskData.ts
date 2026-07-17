@@ -14,7 +14,8 @@ export const DAILY_TASKS: Task[] = [
 export const ACHIEVEMENTS: Task[] = [
   { id: 'a_own10', type: 'achievement', name: '小有家底', desc: '收集 10 张不同的角色卡', goal: 10, metric: 'ownedUnique', reward: { diamonds: 100 } },
   { id: 'a_own30', type: 'achievement', name: '藏卡丰富', desc: '收集 30 张不同的角色卡', goal: 30, metric: 'ownedUnique', reward: { diamonds: 200, gems: 100 } },
-  { id: 'a_own70', type: 'achievement', name: '图鉴大师', desc: '收集全部 70 张角色卡', goal: 70, metric: 'ownedUnique', reward: { diamonds: 1000, gems: 500 } },
+  { id: 'a_own100', type: 'achievement', name: '收藏大家', desc: '收集 100 张不同的角色卡', goal: 100, metric: 'ownedUnique', reward: { diamonds: 400, gems: 200 } },
+  { id: 'a_own376', type: 'achievement', name: '图鉴大师', desc: '收集全部 376 张角色卡', goal: 376, metric: 'ownedUnique', reward: { diamonds: 2000, gems: 1000 } },
   { id: 'a_ssr1', type: 'achievement', name: '初见神光', desc: '获得 1 张史诗(SSR)及以上角色', goal: 1, metric: 'ownedEpicPlus', reward: { diamonds: 150 } },
   { id: 'a_gr1', type: 'achievement', name: '创世降临', desc: '获得 1 张创世(GR)角色', goal: 1, metric: 'ownedGR', reward: { diamonds: 800, gems: 800 } },
   { id: 'a_stage_ch3', type: 'achievement', name: '初出茅庐', desc: '通关第 3 章', goal: 3, metric: 'highestChapter', reward: { diamonds: 100, expPotion: 500 } },
